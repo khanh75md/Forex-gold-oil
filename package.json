@@ -1,0 +1,13 @@
+{
+  "name": "forex-oil-sniper",
+  "version": "4.0.0",
+  "description": "RadarAstro x AI Sniper V4.0 for XM Gold, Oil & Forex",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2"
+  }
+}
