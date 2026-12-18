@@ -148,14 +148,26 @@ function calculateSupertrend(candles, period, multiplier) {
 }
 
 function analyzeMarket(data) {
-    const symbol = data.symbol;
-    const bid = data.bid;
-    const ask = data.ask;
-    const digits = data.digits;
-    const h4 = data.h4;
-    const h1 = data.h1;
-    const m15 = data.m15;
-    const m5 = data.m5;
+        const symbol = data.symbol;
+    const bid = Number(data.bid) || 0;
+    const ask = Number(data.ask) || 0;
+    const digits = Number(data.digits) || 2;
+    const h4 = Array.isArray(data.h4) ? data.h4 : new Array();
+    const h1 = Array.isArray(data.h1) ? data.h1 : new Array();
+    const m15 = Array.isArray(data.m15) ? data.m15 : new Array();
+    const m5 = Array.isArray(data.m5) ? data.m5 : new Array();
+
+    if (h4.length < 30 || h1.length < 30 || m15.length < 30) {
+        return Object.assign({}, defaultState, {
+            status: 'ACTIVE',
+            symbol: symbol,
+            bid: bid,
+            ask: ask,
+            digits: digits,
+            aiSniper: { signal: 'WAIT', reason: 'MT5 đang tải thêm nến lịch sử...', m5Status: 'NEUTRAL', entry: 0, sl: 0, tp1: 0, tp2: 0, atr: 0 }
+        });
+    }
+
 
     const asset = getAssetConfig(symbol);
     const point = Math.pow(10, -digits);
