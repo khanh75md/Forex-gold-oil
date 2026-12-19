@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-        <title>Forex-xm</title>
+    <title>Forex-xm</title>
     <style>
         :root { --bg:#080c14; --card:#121929; --border:#475569; --text:#f1f5f9; --muted:#94a3b8; --green:#10b981; --red:#ef4444; --yellow:#f59e0b; --blue:#3b82f6; }
         * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
@@ -45,12 +45,15 @@
         .copy-btn:active { background:var(--blue); }
         .score-bar { height:6px; background:#1e293b; border-radius:4px; overflow:hidden; margin-top:3px; border:1px solid #334155; }
         .score-fill { height:100%; background:var(--green); transition:width 0.4s; }
+        .quant-box { background:#0a0f1c; border:1.5px solid #334155; border-radius:8px; padding:7px 9px; margin-top:6px; }
+        .quant-list { margin:4px 0 0 0; padding-left:15px; font-size:12px; color:#cbd5e1; line-height:1.4; }
+        .quant-list li { margin-bottom:2px; }
     </style>
 </head>
 <body>
 <div class="container">
     <div class="header">
-                <div class="title">⚡ FOREX-XM</span></div>
+        <div class="title">⚡ FOREX-XM <span>V4.1</span></div>
         <div class="live-badge" id="updateTime">Đang kết nối MT5...</div>
     </div>
     <div class="symbol-bar" id="symbolBar">
@@ -63,7 +66,7 @@
             <div class="price-item"><div class="price-label">ASK (MUA)</div><div class="price-val" id="askPrice">--</div></div>
             <div class="price-item"><div class="price-label">SPREAD</div><div class="price-val" id="spreadVal">--</div></div>
         </div>
-        <div style="display:flex; justify-content:space-between; font-size:11.5px;"><span style="color:var(--muted);">Độ tin cậy hợp nhất (Signal Score)</span><strong id="scoreText">0%</strong></div>
+        <div style="display:flex; justify-content:space-between; font-size:11.5px;"><span style="color:var(--muted);">Độ tin cậy hợp nhất (Signal / Quant)</span><strong id="scoreText">0%</strong></div>
         <div class="score-bar"><div class="score-fill" id="scoreFill" style="width:0%;"></div></div>
     </div>
     <div class="grid">
@@ -78,7 +81,7 @@
             <div class="row"><span>Động lượng RSI(14) H1:</span><strong id="h1Rsi">--</strong></div>
         </div>
         <div class="card">
-            <div class="card-header"><span>2. AI Sniper V4.0 (Bóp cò)</span><span>M15 / M5 SNIPER</span></div>
+            <div class="card-header"><span>2. AI Sniper V4.1 (Bóp cò)</span><span>M15 / M5 SNIPER</span></div>
             <div id="sniperBanner" class="status-banner bg-lock">CHỜ TÍN HIỆU</div>
             <p id="sniperReason" class="note-text">Đang quét điểm vào lệnh...</p>
             <div class="row"><span>Cấu trúc sóng M5:</span><strong id="m5Status">--</strong></div>
@@ -89,6 +92,14 @@
                 <div class="level-box"><div><div class="price-label" style="color:var(--green);">TP 1 (1.5R)</div><strong id="tp1Val" style="color:var(--green);">--</strong></div><button class="copy-btn" onclick="copyText(this,'tp1Val')">Copy</button></div>
                 <div class="level-box"><div><div class="price-label" style="color:var(--green);">TP 2 (2.5R)</div><strong id="tp2Val" style="color:var(--green);">--</strong></div><button class="copy-btn" onclick="copyText(this,'tp2Val')">Copy</button></div>
             </div>
+        </div>
+    </div>
+    <div class="card" style="margin-top:6px;">
+        <div class="card-header"><span>3. Phân Tích Định Lượng (Quant Radar)</span><span id="quantBadge" style="color:var(--yellow);">0/5 THUẬT TOÁN</span></div>
+        <div class="quant-box">
+            <ul class="quant-list" id="quantReasons">
+                <li>Đang chờ dữ liệu phân tích định lượng từ server...</li>
+            </ul>
         </div>
     </div>
 </div>
@@ -150,14 +161,18 @@
             if (data.status === 'WAITING_DATA') return;
 
             const digits = data.digits || 2;
+            const quant = data.quant || {};
+            const qConf = quant.confidence || 0;
+            const displayScore = qConf > 0 ? qConf : (data.score || 0);
+
             document.getElementById('updateTime').innerText = '● Live: ' + (data.lastUpdate || '');
             document.getElementById('assetTypeLabel').innerText = 'SÀN XM • ' + (data.assetLabel || 'LIVE');
             document.getElementById('symbolName').innerText = data.symbol || '--';
             document.getElementById('bidPrice').innerText = Number(data.bid).toFixed(digits);
             document.getElementById('askPrice').innerText = Number(data.ask).toFixed(digits);
             document.getElementById('spreadVal').innerText = (data.spreadPoints || 0) + ' pts';
-            document.getElementById('scoreText').innerText = (data.score || 0) + '%';
-            document.getElementById('scoreFill').style.width = (data.score || 0) + '%';
+            document.getElementById('scoreText').innerText = displayScore + '% (Base: ' + (data.score || 0) + '%)';
+            document.getElementById('scoreFill').style.width = displayScore + '%';
 
             const rBanner = document.getElementById('radarBanner');
             const rTrend = data.radarAstro ? data.radarAstro.trend : 'NO_TRADE';
@@ -181,6 +196,18 @@
             document.getElementById('slVal').innerText = (data.aiSniper && data.aiSniper.sl) ? data.aiSniper.sl : '--';
             document.getElementById('tp1Val').innerText = (data.aiSniper && data.aiSniper.tp1) ? data.aiSniper.tp1 : '--';
             document.getElementById('tp2Val').innerText = (data.aiSniper && data.aiSniper.tp2) ? data.aiSniper.tp2 : '--';
+
+            // Hiển thị thẻ 3: Phân tích định lượng Quant Radar V4.1
+            document.getElementById('quantBadge').innerText = (quant.matchedAlgo || 0) + '/' + (quant.totalAlgo || 5) + ' THUẬT TOÁN';
+            const qList = document.getElementById('quantReasons');
+            if (Array.isArray(quant.reasons) && quant.reasons.length > 0) {
+                qList.innerHTML = '';
+                for (let j = 0; j < quant.reasons.length; j++) {
+                    const li = document.createElement('li');
+                    li.innerText = quant.reasons[j];
+                    qList.appendChild(li);
+                }
+            }
         } catch (e) {
             console.error(e);
         }
@@ -191,4 +218,3 @@
 </script>
 </body>
 </html>
-
