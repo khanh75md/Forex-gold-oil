@@ -294,10 +294,12 @@ function analyzeMarket(data) {
     const assetIcon = isGold ? '🥇' : (isOil ? '🛢️' : '💱');
     const maxSpreadAllowed = isGold ? (digits === 3 ? 500 : 50) : (isOil ? 50 : 30);
 
-    const now = new Date();
+        const now = new Date();
     const vnTimeStr = now.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     const vnHour = Number(now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit' }));
-    const isRollover = (vnHour >= 4 && vnHour < 7);
+    const vnDay = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' })).getDay(); // 0 = CN, 6 = T7
+    const isWeekend = (vnDay === 0) || (vnDay === 6 && vnHour >= 4) || (vnDay === 1 && vnHour < 4);
+    const isRollover = isWeekend || (vnHour >= 4 && vnHour < 7);
 
     let sessionName = 'PHIÊN Á';
     let minAdxAligned = 16;
