@@ -386,7 +386,7 @@ app.post('/api/mt5-data', async (req, res) => {
                     const embedColor = isLimit ? 16753920 : (isBuy ? 1096065 : 15679556);
 
                     const discordPayload = {
-                        username:'Radar-forex-xm',
+                        username:'Forex-xm',
 
                         embeds: [{
                             title: (analyzed.assetIcon || '') + ' ' + titlePrefix + (analyzed.symbol || 'GOLD.i#') + ')',
