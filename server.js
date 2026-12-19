@@ -319,9 +319,12 @@ function analyzeMarket(data) {
         minAdxStandard = 24;
         emaZoneMult = 0.35;
         maxOverExt = 1.00;
+        } else if (isWeekend) {
+        sessionName = 'CUỐI TUẦN';
     } else if (isRollover) {
         sessionName = 'GIAO PHIÊN';
     }
+
 
     const h4Closes = h4.map(c => c.close);
     const h4Ema20 = calculateEMA(h4Closes, 20).pop();
