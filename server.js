@@ -347,6 +347,29 @@ app.get('/api/status', async (req, res) => {
     } catch (e) {}
     res.json(Object.assign({}, defaultState, { symbols: new Array(), activeSymbol: defaultState.symbol, allStates: {} }));
 });
+app.get('/api/check', async (req, res) => {
+    const rUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+    const rTok = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+    const wUrl = process.env.DISCORD_WEBHOOK_URL || DISCORD_WEBHOOK_URL;
+    let redisTest = 'CHUA_CO_BIEN_REDIS';
+    if (rUrl && rTok) {
+        try {
+            const r = await fetch(rUrl, {
+                method: 'POST',
+                headers: { Authorization: 'Bearer ' + rTok, 'Content-Type': 'application/json' },
+                body: JSON.stringify(['SMEMBERS', 'forex_active_symbols'])
+            });
+            redisTest = await r.text();
+        } catch (e) { redisTest = 'LOI_REDIS: ' + e.message; }
+    }
+    res.json({
+        serverRunning: true,
+        hasRedisUrl: !!rUrl,
+        hasRedisToken: !!rTok,
+        hasDiscord: !!(wUrl && wUrl.indexOf('/api/webhooks/') !== -1),
+        redisReply: redisTest
+    });
+});
 
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
