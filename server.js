@@ -329,7 +329,7 @@ app.post('/api/mt5-data', async (req, res) => {
                 const prevRes = await fetch(redisUrl, {
                     method: 'POST',
                     headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                    body: JSON.stringify(['GET', 'stateKey'])
+                    body: JSON.stringify(['GET', stateKey])
                 });
                 const prevJson = await prevRes.json();
                 if (prevJson && prevJson.result) {
@@ -368,8 +368,9 @@ app.post('/api/mt5-data', async (req, res) => {
             await fetch(redisUrl, {
                 method: 'POST',
                 headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                body: JSON.stringify(['SET', 'stateKey', JSON.stringify(analyzed)])
-          await fetch(redisUrl, {
+                body: JSON.stringify(['SET', stateKey, JSON.stringify(analyzed)])
+            });
+            await fetch(redisUrl, {
                 method: 'POST',
                 headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
                 body: JSON.stringify(['SADD', 'forex_active_symbols', analyzed.symbol || 'GOLD.i#'])
@@ -387,7 +388,7 @@ app.post('/api/mt5-data', async (req, res) => {
                     const discordPayload = {
                         username: 'RadarAstro x AI Sniper V4.0',
                         embeds: [{
-                            title: titlePrefix + (analyzed.symbol || 'GOLD.i#') + ')',
+                            title: (analyzed.assetIcon || '') + ' ' + titlePrefix + (analyzed.symbol || 'GOLD.i#') + ')',
                             description: String(analyzed.aiSniper?.reason || 'Tín hiệu xác nhận'),
                             color: embedColor,
                             fields: [
@@ -411,7 +412,7 @@ app.post('/api/mt5-data', async (req, res) => {
                 }
             }
         }
-        res.json({ success: true, signal: analyzed.aiSniper?.signal, discordStatus });
+        res.json({ success: true, symbol: analyzed.symbol, signal: analyzed.aiSniper?.signal, discordStatus });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
