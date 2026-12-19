@@ -469,3 +469,6 @@ app.get('/api/status', async (req, res) => {
     } catch (e) {}
     res.json({ ...defaultState, symbols: [], activeSymbol: defaultState.symbol, allStates: {} });
 });
+if (require.main === module) app.listen(PORT, () => console.log('Running on port ' + PORT));
+
+module.exports = app;
