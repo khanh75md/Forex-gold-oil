@@ -22,6 +22,7 @@ const defaultState = {
     spreadPoints: 0,
     radarAstro: { trend: 'NEUTRAL', note: 'Đang chờ kết nối MT5 XM...', h4Trend: 'NEUTRAL', h1Trend: 'NEUTRAL', adx: 0, rsi: 0 },
     aiSniper: { signal: 'WAIT', reason: 'Chưa có dữ liệu nến từ MT5', m5Status: 'NEUTRAL', entry: 0, sl: 0, tp1: 0, tp2: 0, atr: 0 },
+    quant: { confidence: 0, matchedAlgo: 0, totalAlgo: 5, dowTrend: 'SIDEWAY', poc4H: 0, monteCarlo: { bullProb: 50, bearProb: 50 }, whale: { buy_ratio: 0, sell_ratio: 0, pressure: 0 }, reasons: [] },
     score: 0
 };
 
@@ -122,11 +123,169 @@ function calculateSupertrend(candles, period = 10, multiplier = 3.0) {
     return { trend, line: trend === 'TĂNG' ? lowerBand : upperBand };
 }
 
+// ============================================================================
+// QUANT ENGINE V4.1: LÝ THUYẾT DOW H1 + MONTE CARLO 4H + POC 4H + WHALE FLOW
+// ============================================================================
+function analyzeDowStructure(candlesH1, lookback = 2) {
+    if (!Array.isArray(candlesH1) || candlesH1.length < 20) {
+        return { trend: 'SIDEWAY', swings: 0, buyZone: null, sellZone: null };
+    }
+    const swingHighs = [];
+    const swingLows = [];
+
+    for (let i = lookback; i < candlesH1.length - lookback; i++) {
+        let isHigh = true;
+        let isLow = true;
+        for (let j = 1; j <= lookback; j++) {
+            if (candlesH1[i].high <= candlesH1[i - j].high || candlesH1[i].high <= candlesH1[i + j].high) isHigh = false;
+            if (candlesH1[i].low >= candlesH1[i - j].low || candlesH1[i].low >= candlesH1[i + j].low) isLow = false;
+        }
+        if (isHigh) swingHighs.push({ index: i, price: candlesH1[i].high });
+        if (isLow) swingLows.push({ index: i, price: candlesH1[i].low });
+    }
+
+    if (swingHighs.length < 2 || swingLows.length < 2) {
+        return { trend: 'SIDEWAY', swings: 0, buyZone: null, sellZone: null };
+    }
+
+    const h1 = swingHighs[swingHighs.length - 2].price;
+    const h2 = swingHighs[swingHighs.length - 1].price;
+    const l1 = swingLows[swingLows.length - 2].price;
+    const l2 = swingLows[swingLows.length - 1].price;
+
+    if (h2 > h1 && l2 > l1) {
+        const fib50 = h2 - (h2 - l2) * 0.5;
+        const fib618 = h2 - (h2 - l2) * 0.618;
+        return { trend: 'UP', swings: 2, buyZone: [Math.min(l2, fib618), Math.max(l2, fib50)], sellZone: null };
+    }
+    if (h2 < h1 && l2 < l1) {
+        const fib50 = l2 + (h2 - l2) * 0.5;
+        const fib618 = l2 + (h2 - l2) * 0.618;
+        return { trend: 'DOWN', swings: 2, buyZone: null, sellZone: [Math.min(h2, fib50), Math.max(h2, fib618)] };
+    }
+    return { trend: 'SIDEWAY', swings: 1, buyZone: null, sellZone: null };
+}
+
+function runMonteCarloSimulation(candlesM15, simulations = 500, steps = 16) {
+    if (!Array.isArray(candlesM15) || candlesM15.length < 30) {
+        return { bullProb: 50, bearProb: 50 };
+    }
+    const returns = [];
+    for (let i = 1; i < candlesM15.length; i++) {
+        const prev = candlesM15[i - 1].close;
+        const curr = candlesM15[i].close;
+        if (prev > 0 && curr > 0) returns.push(Math.log(curr / prev));
+    }
+    if (returns.length < 10) return { bullProb: 50, bearProb: 50 };
+
+    const mean = returns.reduce((sum, r) => sum + r, 0) / returns.length;
+    const variance = returns.reduce((sum, r) => sum + Math.pow(r - mean, 2), 0) / returns.length;
+    const stdDev = Math.sqrt(variance);
+    const startPrice = candlesM15[candlesM15.length - 1].close;
+
+    const randNormal = () => {
+        let u = 0, v = 0;
+        while (u === 0) u = Math.random();
+        while (v === 0) v = Math.random();
+        return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    };
+
+    let bullCount = 0;
+    const drift = mean - 0.5 * variance;
+    for (let s = 0; s < simulations; s++) {
+        let price = startPrice;
+        for (let t = 0; t < steps; t++) {
+            price = price * Math.exp(drift + stdDev * randNormal());
+        }
+        if (price > startPrice) bullCount++;
+    }
+    const bullProb = Math.round((bullCount / simulations) * 100);
+    return { bullProb, bearProb: 100 - bullProb };
+}
+
+function evaluateQuantConfluence(data, sniperSignal) {
+    const { bid, digits = 2, poc_4h = 0, whale = {}, h1 = [], m15 = [] } = data;
+    const isBuyDir = sniperSignal.includes('BUY');
+    const isSellDir = sniperSignal.includes('SELL');
+    const dir = isBuyDir ? 'BUY' : (isSellDir ? 'SELL' : 'WAIT');
+
+    const dow = analyzeDowStructure(h1, 2);
+    const mc = runMonteCarloSimulation(m15, 500, 16);
+
+    let matchedAlgo = 0;
+    const totalAlgo = 5;
+    const reasons = [];
+
+    if (dir === 'BUY' || dir === 'SELL') {
+        matchedAlgo++;
+    }
+
+    if (dir === 'BUY' && dow.trend === 'UP') {
+        matchedAlgo++;
+        reasons.push(`Lý thuyết Dow H1: TĂNG (${dow.swings} nhịp), vùng hồi ${dow.buyZone[0].toFixed(digits)}-${dow.buyZone[1].toFixed(digits)}`);
+    } else if (dir === 'SELL' && dow.trend === 'DOWN') {
+        matchedAlgo++;
+        reasons.push(`Lý thuyết Dow H1: GIẢM (${dow.swings} nhịp), vùng hồi ${dow.sellZone[0].toFixed(digits)}-${dow.sellZone[1].toFixed(digits)}`);
+    } else {
+        const dowLabel = dow.trend === 'UP' ? 'TĂNG' : (dow.trend === 'DOWN' ? 'GIẢM' : 'ĐI NGANG');
+        reasons.push(`Lý thuyết Dow H1: ${dowLabel}`);
+    }
+    const pocVal = Number(poc_4h) || 0;
+    if (pocVal > 0) {
+        if (dir === 'BUY' && bid >= pocVal) {
+            matchedAlgo++;
+            reasons.push(`Giá trên vùng giá trị 4H (POC ${pocVal.toFixed(digits)})`);
+        } else if (dir === 'SELL' && bid <= pocVal) {
+            matchedAlgo++;
+            reasons.push(`Giá dưới vùng giá trị 4H (POC ${pocVal.toFixed(digits)})`);
+        } else {
+            reasons.push(`Mốc giá trị 4H (POC ${pocVal.toFixed(digits)})`);
+        }
+    }
+
+    const buyRatio = Number(whale?.buy_ratio || 0).toFixed(2);
+    const sellRatio = Number(whale?.sell_ratio || 0).toFixed(2);
+    const pressure = Number(whale?.pressure || 0);
+    if (whale && (Number(buyRatio) > 0 || Number(sellRatio) > 0 || pressure !== 0)) {
+        if ((dir === 'BUY' && pressure > 20) || (dir === 'SELL' && pressure < -20)) {
+            matchedAlgo++;
+        }
+        const sign = pressure > 0 ? '+' : '';
+        reasons.push(`Cá mập 15p: mua ${buyRatio}x, bán ${sellRatio}x (áp lực ${sign}${pressure}%)`);
+    }
+
+    if (dir === 'BUY') {
+        if (mc.bullProb >= 35) matchedAlgo++;
+        reasons.push(`Monte Carlo: ${mc.bullProb}% kịch bản tăng sau 4 giờ`);
+    } else if (dir === 'SELL') {
+        if (mc.bearProb >= 35) matchedAlgo++;
+        reasons.push(`Monte Carlo: ${mc.bearProb}% kịch bản giảm sau 4 giờ`);
+    } else {
+        reasons.push(`Monte Carlo 4H: Tăng ${mc.bullProb}% / Giảm ${mc.bearProb}%`);
+    }
+
+    const confidence = dir === 'WAIT'
+        ? 0
+        : Math.min(95, Math.round(50 + (matchedAlgo / totalAlgo) * 35 + Math.abs(pressure) * 0.1));
+
+    reasons.push(`Đồng thuận ${matchedAlgo}/${totalAlgo} thuật toán radar`);
+
+    return {
+        confidence,
+        matchedAlgo,
+        totalAlgo,
+        dowTrend: dow.trend,
+        poc4H: pocVal,
+        monteCarlo: mc,
+        whale: { buy_ratio: Number(buyRatio), sell_ratio: Number(sellRatio), pressure },
+        reasons
+    };
+}
 function analyzeMarket(data) {
     const { symbol, bid, ask, digits, h4, h1, m15, m5 } = data;
     const point = Math.pow(10, -digits);
     const spreadPoints = Math.round((ask - bid) / point);
-    
+
     const symUpper = String(symbol || '').toUpperCase();
     const isGold = symUpper.includes('GOLD') || symUpper.includes('XAU');
     const isOil = symUpper.includes('OIL') || symUpper.includes('WTI') || symUpper.includes('BRENT');
@@ -162,7 +321,6 @@ function analyzeMarket(data) {
         sessionName = 'GIAO PHIÊN';
     }
 
-    // 1. Khung H4: Lấy đỉnh/đáy 30 nến gần nhất làm mục tiêu TP2
     const h4Closes = h4.map(c => c.close);
     const h4Ema20 = calculateEMA(h4Closes, 20).pop();
     const h4Ema50 = calculateEMA(h4Closes, 50).pop();
@@ -171,7 +329,6 @@ function analyzeMarket(data) {
     const h4SwingHigh = Math.max(...recentH4.map(c => c.high));
     const h4SwingLow = Math.min(...recentH4.map(c => c.low));
 
-    // 2. Phân tích H1 & M15 bằng Supertrend (10, 3.0) kết hợp ADX chống nhiễu
     const h1Closes = h1.map(c => c.close);
     const h1Adx = calculateADX(h1, 14);
     const h1Rsi = calculateRSI(h1Closes, 14);
@@ -183,7 +340,6 @@ function analyzeMarket(data) {
     const m15Atr = calculateATR(m15, 14);
     const m15Trend = calculateSupertrend(m15, 10, 3.0).trend;
 
-    // 3. Khung M5: Giữ EMA20 / EMA50 làm điểm hồi Pullback & Limit
     const hasM5 = Array.isArray(m5) && m5.length > 50;
     const m5Closes = hasM5 ? m5.map(c => c.close) : m15Closes;
     const m5Ema20 = calculateEMA(m5Closes, 20).pop();
@@ -198,7 +354,6 @@ function analyzeMarket(data) {
     const all3Bullish = (h1Trend === 'TĂNG' && m15Trend === 'TĂNG' && m5Status === 'TĂNG');
     const all3Bearish = (h1Trend === 'GIẢM' && m15Trend === 'GIẢM' && m5Status === 'GIẢM');
 
-    // --- TẦNG 1: RADARASTRO ---
     let radarTrend = 'NO_TRADE';
     let radarNote = '[' + sessionName + '] ADX chưa đạt ngưỡng sóng (' + h1Adx.toFixed(1) + '/' + minAdxAligned + ').';
 
@@ -229,7 +384,7 @@ function analyzeMarket(data) {
     const emaGapMult = (all3Bullish || all3Bearish) ? 0.15 : 0.35;
     const isM5Trending = Math.abs(m5Ema20 - m5Ema50) >= (m5Atr * emaGapMult);
 
-       if (isRollover || spreadPoints > maxSpreadAllowed) {
+    if (isRollover || spreadPoints > maxSpreadAllowed) {
         sniperSignal = 'BLOCKED';
         sniperReason = 'Spread XM đang giãn (' + spreadPoints + ' pts) hoặc giờ giao phiên. Tạm ngưng.';
     } else if (radarTrend === 'BUY_ONLY') {
@@ -302,14 +457,46 @@ function analyzeMarket(data) {
         sniperSignal = 'LOCKED';
         sniperReason = '[' + sessionName + '] H1 & M15 chưa đồng thuận xu hướng rõ ràng • Đứng ngoài.';
     }
-    return {
-    status: 'ACTIVE', lastUpdate: vnTimeStr, symbol, assetType, assetLabel, assetIcon, digits, bid, ask, spreadPoints, isRollover,
-    radarAstro: { trend: radarTrend, note: radarNote, h4Trend: h4Trend + ' (Đỉnh:' + h4SwingHigh.toFixed(digits) + ' / Đáy:' + h4SwingLow.toFixed(digits) + ')', h1Trend, m15Trend, adx: Number(h1Adx.toFixed(1)), rsi: Number(h1Rsi.toFixed(1)) },
-        aiSniper: { signal: sniperSignal, reason: sniperReason, m5Status, entry, sl, tp1, tp2, atr: Number(m5Atr.toFixed(digits)), m15Rsi: Number(m15Rsi.toFixed(1)) },
+
+    const quantData = evaluateQuantConfluence(data, sniperSignal);
+
+        return {
+        status: 'ACTIVE',
+        lastUpdate: vnTimeStr,
+        symbol,
+        assetType,
+        assetLabel,
+        assetIcon,
+        digits,
+        bid,
+        ask,
+        spreadPoints,
+        isRollover,
+        radarAstro: {
+            trend: radarTrend,
+            note: radarNote,
+            h4Trend: h4Trend + ' (Đỉnh:' + h4SwingHigh.toFixed(digits) + ' / Đáy:' + h4SwingLow.toFixed(digits) + ')',
+            h1Trend,
+            m15Trend,
+            adx: Number(h1Adx.toFixed(1)),
+            rsi: Number(h1Rsi.toFixed(1))
+        },
+        aiSniper: {
+            signal: sniperSignal,
+            reason: sniperReason,
+            m5Status,
+            entry,
+            sl,
+            tp1,
+            tp2,
+            atr: Number(m5Atr.toFixed(digits)),
+            m15Rsi: Number(m15Rsi.toFixed(1))
+        },
+        quant: quantData,
         score
     };
 }
-      
+
 app.post('/api/mt5-data', async (req, res) => {
     try {
         const clientKey = req.headers['x-api-key'];
@@ -385,17 +572,20 @@ app.post('/api/mt5-data', async (req, res) => {
                     const titlePrefix = isLimit ? (isBuy ? '⏳ GỢI Ý ĐẶT BUY LIMIT (' : '⏳ GỢI Ý ĐẶT SELL LIMIT (') : (isBuy ? '🚀 BÓP CÒ BUY NGAY (' : '🔻 BÓP CÒ SELL NGAY (');
                     const embedColor = isLimit ? 16753920 : (isBuy ? 1096065 : 15679556);
 
-                    const discordPayload = {
-                        username:'Forex-xm',
+                    const quantReasonsText = (analyzed.quant && Array.isArray(analyzed.quant.reasons))
+                        ? analyzed.quant.reasons.map(r => `> • ${r}`).join('\n')
+                        : '> • Đang đồng bộ dữ liệu Quant...';
 
+                    const discordPayload = {
+                        username: 'Forex-xm',
                         embeds: [{
                             title: (analyzed.assetIcon || '') + ' ' + titlePrefix + (analyzed.symbol || 'GOLD.i#') + ')',
-                            description: String(analyzed.aiSniper?.reason || 'Tín hiệu xác nhận'),
+                            description: String(analyzed.aiSniper?.reason || 'Tín hiệu xác nhận') + '\n\n**🧠 PHÂN TÍCH QUANT RADAR (Độ tin cậy: ' + (analyzed.quant?.confidence ?? 0) + '%)**\n' + quantReasonsText,
                             color: embedColor,
                             fields: [
                                 { name: '📍 ENTRY', value: '**' + (analyzed.aiSniper?.entry ?? 'N/A') + '**', inline: true },
                                 { name: '🛑 STOP LOSS', value: '**' + (analyzed.aiSniper?.sl ?? 'N/A') + '**', inline: true },
-                                { name: '📊 SCORE', value: '**' + (analyzed.score ?? 0) + '%**', inline: true },
+                                { name: '📊 SCORE / QUANT', value: '**' + (analyzed.score ?? 0) + '%** (' + (analyzed.quant?.matchedAlgo ?? 0) + '/5)', inline: true },
                                 { name: '🎯 TP 1 (1.5R)', value: '**' + (analyzed.aiSniper?.tp1 ?? 'N/A') + '**', inline: true },
                                 { name: '🎯 TP 2 (2.5R)', value: '**' + (analyzed.aiSniper?.tp2 ?? 'N/A') + '**', inline: true },
                                 { name: '⚡ SPREAD / ATR', value: (analyzed.spreadPoints ?? 0) + ' pts / ' + (analyzed.aiSniper?.atr ?? 0), inline: true }
@@ -413,7 +603,7 @@ app.post('/api/mt5-data', async (req, res) => {
                 }
             }
         }
-        res.json({ success: true, symbol: analyzed.symbol, signal: analyzed.aiSniper?.signal, discordStatus });
+        res.json({ success: true, symbol: analyzed.symbol, signal: analyzed.aiSniper?.signal, quantMatched: analyzed.quant?.matchedAlgo, discordStatus });
     } catch (err) {
         res.status(200).json({ error: err.message, line: err.stack });
     }
@@ -426,8 +616,8 @@ app.get('/api/test-discord', async (req, res) => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                username: 'RadarAstro x AI Sniper V4.0',
-                embeds: [{ title: '✅ KẾT NỐI DISCORD THÀNH CÔNG!', description: 'Hệ thống RadarAstro x AI Sniper V4.0 đã sẵn sàng bắn tín hiệu Vàng (XM) về điện thoại của bạn.', color: 1096065 }]
+                username: 'RadarAstro x AI Sniper V4.1',
+                embeds: [{ title: '✅ KẾT NỐI DISCORD THÀNH CÔNG!', description: 'Hệ thống RadarAstro x AI Sniper V4.1 (Quant Engine) đã sẵn sàng bắn tín hiệu về điện thoại của bạn.', color: 1096065 }]
             })
         });
         res.json({ success: r.ok, status: r.status });
@@ -458,6 +648,7 @@ app.get('/api/status', async (req, res) => {
                     const r = await fetch(redisUrl, {
                         method: 'POST',
                         headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
+                        headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
                         body: JSON.stringify(['GET', 'forex_state_' + sym])
                     });
                     const json = await r.json();
@@ -470,6 +661,8 @@ app.get('/api/status', async (req, res) => {
     } catch (e) {}
     res.json({ ...defaultState, symbols: [], activeSymbol: defaultState.symbol, allStates: {} });
 });
+
 if (require.main === module) app.listen(PORT, () => console.log('Running on port ' + PORT));
 
 module.exports = app;
+
