@@ -125,7 +125,8 @@
     async function fetchStatus() {
         try {
             const symParam = currentSymbol ? '&symbol=' + encodeURIComponent(currentSymbol) : '';
-            const res = await fetch('/api/status?t=' + Date.now() + symParam);
+            const res = await fetch('/api/status?t=' + Date.now() + symParam, { cache: 'no-store' });
+
             const data = await res.json();
             if (!data) return;
 
