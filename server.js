@@ -124,7 +124,7 @@ function calculateSupertrend(candles, period = 10, multiplier = 3.0) {
 }
 
 // ============================================================================
-// QUANT ENGINE V4.1: LÝ THUYẾT DOW H1 + MONTE CARLO 4H + POC 4H + WHALE FLOW
+// QUANT ENGINE V4.1: LÝ THUYẾT DOW H1 + MONTE CARLO 4H + POC 4H + WHALE FLOW + VWAP + SWEEP
 // ============================================================================
 function analyzeDowStructure(candlesH1, lookback = 2) {
     if (!Array.isArray(candlesH1) || candlesH1.length < 20) {
@@ -203,17 +203,57 @@ function runMonteCarloSimulation(candlesM15, simulations = 500, steps = 16) {
     return { bullProb, bearProb: 100 - bullProb };
 }
 
+function calculateSessionVWAP(candlesM5) {
+    if (!Array.isArray(candlesM5) || candlesM5.length === 0) return null;
+    const latestTime = Number(candlesM5[candlesM5.length - 1].time || 0);
+    if (!latestTime) return null;
+
+    const latestDay = Math.floor(latestTime / 86400);
+    let cumulativePV = 0;
+    let cumulativeVol = 0;
+
+    for (let i = candlesM5.length - 1; i >= 0; i--) {
+        const c = candlesM5[i];
+        const cTime = Number(c.time || 0);
+        if (cTime > 0 && Math.floor(cTime / 86400) !== latestDay) break;
+
+        const typicalPrice = (Number(c.high) + Number(c.low) + Number(c.close)) / 3;
+        const vol = Number(c.volume || c.tick_volume || 1);
+
+        cumulativePV += typicalPrice * vol;
+        cumulativeVol += vol;
+    }
+    return cumulativeVol > 0 ? cumulativePV / cumulativeVol : null;
+}
+
+function checkLiquiditySweep(candlesM5, lookback = 20) {
+    if (!Array.isArray(candlesM5) || candlesM5.length < lookback + 3) {
+        return { bullishSweep: false, bearishSweep: false };
+    }
+    const historySlice = candlesM5.slice(-(lookback + 3), -3);
+    const swingHigh = Math.max(...historySlice.map(c => Number(c.high)));
+    const swingLow = Math.min(...historySlice.map(c => Number(c.low)));
+    const recentCandles = candlesM5.slice(-3);
+
+    const bullishSweep = recentCandles.some(c => Number(c.low) < swingLow && Number(c.close) > swingLow);
+    const bearishSweep = recentCandles.some(c => Number(c.high) > swingHigh && Number(c.close) < swingHigh);
+
+    return { bullishSweep, bearishSweep };
+}
+
 function evaluateQuantConfluence(data, sniperSignal) {
-    const { bid, digits = 2, poc_4h = 0, whale = {}, h1 = [], m15 = [] } = data;
+    const { bid, digits = 2, poc_4h = 0, whale = {}, h1 = [], m15 = [], m5 = [] } = data;
     const isBuyDir = sniperSignal.includes('BUY');
     const isSellDir = sniperSignal.includes('SELL');
     const dir = isBuyDir ? 'BUY' : (isSellDir ? 'SELL' : 'WAIT');
 
     const dow = analyzeDowStructure(h1, 2);
     const mc = runMonteCarloSimulation(m15, 500, 16);
+    const vwapVal = calculateSessionVWAP(m5);
+    const sweep = checkLiquiditySweep(m5, 20);
 
     let matchedAlgo = 0;
-    const totalAlgo = 5;
+    const totalAlgo = 7;
     const reasons = [];
 
     if (dir === 'BUY' || dir === 'SELL') {
@@ -230,6 +270,7 @@ function evaluateQuantConfluence(data, sniperSignal) {
         const dowLabel = dow.trend === 'UP' ? 'TĂNG' : (dow.trend === 'DOWN' ? 'GIẢM' : 'ĐI NGANG');
         reasons.push(`Lý thuyết Dow H1: ${dowLabel}`);
     }
+
     const pocVal = Number(poc_4h) || 0;
     if (pocVal > 0) {
         if (dir === 'BUY' && bid >= pocVal) {
@@ -264,6 +305,33 @@ function evaluateQuantConfluence(data, sniperSignal) {
         reasons.push(`Monte Carlo 4H: Tăng ${mc.bullProb}% / Giảm ${mc.bearProb}%`);
     }
 
+    // 6. Session VWAP
+    if (vwapVal && vwapVal > 0) {
+        if (dir === 'BUY' && bid > vwapVal) {
+            matchedAlgo++;
+            reasons.push(`Session VWAP: ${vwapVal.toFixed(digits)} (Giá nằm trên -> Ủng hộ BUY)`);
+        } else if (dir === 'SELL' && bid < vwapVal) {
+            matchedAlgo++;
+            reasons.push(`Session VWAP: ${vwapVal.toFixed(digits)} (Giá nằm dưới -> Ủng hộ SELL)`);
+        } else {
+            const posLabel = bid >= vwapVal ? 'Trên VWAP' : 'Dưới VWAP';
+            reasons.push(`Session VWAP: ${vwapVal.toFixed(digits)} (${posLabel})`);
+        }
+    } else {
+        reasons.push(`Session VWAP: Đang gom dữ liệu phiên`);
+    }
+
+    // 7. Liquidity Sweep M5
+    if (sweep.bullishSweep) {
+        if (dir === 'BUY') matchedAlgo++;
+        reasons.push(`Thanh khoản M5: Quét đáy rút chân (Bullish Sweep)`);
+    } else if (sweep.bearishSweep) {
+        if (dir === 'SELL') matchedAlgo++;
+        reasons.push(`Thanh khoản M5: Quét đỉnh rút râu (Bearish Sweep)`);
+    } else {
+        reasons.push(`Thanh khoản M5: Chưa có nhịp quét đỉnh/đáy`);
+    }
+
     const confidence = dir === 'WAIT'
         ? 0
         : Math.min(95, Math.round(50 + (matchedAlgo / totalAlgo) * 35 + Math.abs(pressure) * 0.1));
@@ -276,11 +344,47 @@ function evaluateQuantConfluence(data, sniperSignal) {
         totalAlgo,
         dowTrend: dow.trend,
         poc4H: pocVal,
+        sessionVwap: vwapVal ? Number(vwapVal.toFixed(digits)) : 0,
+        liquiditySweep: sweep,
         monteCarlo: mc,
         whale: { buy_ratio: Number(buyRatio), sell_ratio: Number(sellRatio), pressure },
         reasons
     };
 }
+// === BẮT ĐẦU CODE THÊM MỚI (VỊ TRÍ 1) ===
+function calculateSessionVWAP(candles) {
+  if (!candles || candles.length === 0) return null;
+  const latestDay = Math.floor(candles[candles.length - 1].time / 86400);
+  let cumulativePV = 0;
+  let cumulativeVol = 0;
+
+  for (let i = candles.length - 1; i >= 0; i--) {
+    const c = candles[i];
+    if (Math.floor(c.time / 86400) !== latestDay) break;
+    const typicalPrice = (c.high + c.low + c.close) / 3;
+    const vol = c.volume || 1;
+    cumulativePV += typicalPrice * vol;
+    cumulativeVol += vol;
+  }
+  return cumulativeVol > 0 ? cumulativePV / cumulativeVol : null;
+}
+
+function checkLiquiditySweep(candles, lookback = 20) {
+  if (!candles || candles.length < lookback + 3) {
+    return { bullishSweep: false, bearishSweep: false };
+  }
+  const historySlice = candles.slice(-(lookback + 3), -3);
+  const swingHigh = Math.max(...historySlice.map(c => c.high));
+  const swingLow = Math.min(...historySlice.map(c => c.low));
+  const recentCandles = candles.slice(-3);
+
+  const bullishSweep = recentCandles.some(c => c.low < swingLow && c.close > swingLow);
+  const bearishSweep = recentCandles.some(c => c.high > swingHigh && c.close < swingHigh);
+
+  return { bullishSweep, bearishSweep };
+}
+// === KẾT THÚC CODE THÊM MỚI (VỊ TRÍ 1) ===
+
 function analyzeMarket(data) {
     const { symbol, bid, ask, digits, h4, h1, m15, m5 } = data;
     const point = Math.pow(10, -digits);
