@@ -561,7 +561,7 @@ function analyzeMarket(data) {
                 const slDist = m5Atr * 2.0;
                 sl = Number((entry + slDist).toFixed(digits));
                 tp1 = Number((entry - slDist * 1.5).toFixed(digits));
-                const h4Dist = entry - h4SwingLow;
+                
                 const h4Dist = entry - h4SwingLow;
                 tp2 = (h4Dist >= slDist * 2.0 && h4Dist <= slDist * 4.5) ? Number(h4SwingLow.toFixed(digits)) : Number((entry - slDist * 2.5).toFixed(digits));
                 if (all3Bearish && (!sessionVwap || entry <= sessionVwap)) {
