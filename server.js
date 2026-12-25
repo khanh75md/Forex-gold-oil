@@ -398,7 +398,7 @@ function analyzeMarket(data) {
     const assetIcon = isGold ? '🥇' : (isOil ? '🛢️' : '💱');
     const maxSpreadAllowed = isGold ? (digits === 3 ? 500 : 50) : (isOil ? 50 : 30);
 
-        const now = new Date();
+    const now = new Date();
     const vnTimeStr = now.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     const vnHour = Number(now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit' }));
     const vnDay = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' })).getDay(); // 0 = CN, 6 = T7
@@ -423,12 +423,11 @@ function analyzeMarket(data) {
         minAdxStandard = 24;
         emaZoneMult = 0.35;
         maxOverExt = 1.00;
-        } else if (isWeekend) {
+    } else if (isWeekend) {
         sessionName = 'CUỐI TUẦN';
     } else if (isRollover) {
         sessionName = 'GIAO PHIÊN';
     }
-
 
     const h4Closes = h4.map(c => c.close);
     const h4Ema20 = calculateEMA(h4Closes, 20).pop();
@@ -455,6 +454,11 @@ function analyzeMarket(data) {
     const m5Ema50 = calculateEMA(m5Closes, 50).pop();
     const m5Atr = hasM5 ? calculateATR(m5, 14) : m15Atr * 0.6;
     const c5Closed = hasM5 ? m5[m5.length - 2] : m15[m15.length - 2];
+
+    // === TÍNH SESSION VWAP CHO BỘ LỌC BÓP CÒ ===
+    const sessionVwap = hasM5 ? calculateSessionVWAP(m5) : null;
+    const passVwapBuy = !sessionVwap || bid >= sessionVwap;
+    const passVwapSell = !sessionVwap || bid <= sessionVwap;
 
     let m5Status = 'TRUNG TÍNH';
     if (c5Closed.close > m5Ema20 && m5Ema20 > m5Ema50) m5Status = 'TĂNG';
@@ -498,7 +502,10 @@ function analyzeMarket(data) {
         sniperReason = 'Spread XM đang giãn (' + spreadPoints + ' pts) hoặc giờ giao phiên. Tạm ngưng.';
     } else if (radarTrend === 'BUY_ONLY') {
         if (m5Status === 'TĂNG') score += 5;
-        if (m15Rsi > 72) {
+        if (!passVwapBuy) {
+            sniperSignal = 'WAIT';
+            sniperReason = '[' + sessionName + '] Giá (' + bid.toFixed(digits) + ') đang dưới Session VWAP (' + sessionVwap.toFixed(digits) + '). Chờ vượt VWAP để tránh mua đuổi.';
+        } else if (m15Rsi > 72) {
             sniperSignal = 'WAIT';
             sniperReason = '[' + sessionName + '] RSI M15 cao (' + m15Rsi.toFixed(1) + '). Không mua đuổi, chờ hồi.';
         } else {
@@ -511,7 +518,7 @@ function analyzeMarket(data) {
                 tp1 = Number((entry + slDist * 1.5).toFixed(digits));
                 const h4Dist = h4SwingHigh - entry;
                 tp2 = (h4Dist >= slDist * 2.0 && h4Dist <= slDist * 4.5) ? Number(h4SwingHigh.toFixed(digits)) : Number((entry + slDist * 2.5).toFixed(digits));
-                sniperReason = '[' + sessionName + '] Chuẩn Pullback BUY tại EMA20 M5!';
+                sniperReason = '[' + sessionName + '] Chuẩn Pullback BUY tại EMA20 M5 (Trên VWAP)!';
                 score = Math.min(98, score + 5);
             } else {
                 entry = Number(Math.min(ask, m5Ema20).toFixed(digits));
@@ -520,7 +527,7 @@ function analyzeMarket(data) {
                 tp1 = Number((entry + slDist * 1.5).toFixed(digits));
                 const h4Dist = h4SwingHigh - entry;
                 tp2 = (h4Dist >= slDist * 2.0 && h4Dist <= slDist * 4.5) ? Number(h4SwingHigh.toFixed(digits)) : Number((entry + slDist * 2.5).toFixed(digits));
-                if (all3Bullish) {
+                if (all3Bullish && (!sessionVwap || entry >= sessionVwap)) {
                     sniperSignal = 'BUY_LIMIT';
                     sniperReason = '[' + sessionName + '] 🎯 THUẬN 3 KHUNG TĂNG • Đặt sẵn BUY LIMIT quanh EMA20 M5 (' + entry + ')';
                 } else {
@@ -531,7 +538,10 @@ function analyzeMarket(data) {
         }
     } else if (radarTrend === 'SELL_ONLY') {
         if (m5Status === 'GIẢM') score += 5;
-        if (m15Rsi < 28) {
+        if (!passVwapSell) {
+            sniperSignal = 'WAIT';
+            sniperReason = '[' + sessionName + '] Giá (' + bid.toFixed(digits) + ') đang trên Session VWAP (' + sessionVwap.toFixed(digits) + '). Chờ phá xuống dưới VWAP.';
+        } else if (m15Rsi < 28) {
             sniperSignal = 'WAIT';
             sniperReason = '[' + sessionName + '] RSI M15 thấp (' + m15Rsi.toFixed(1) + '). Không bán đuổi, chờ hồi.';
         } else {
@@ -544,7 +554,7 @@ function analyzeMarket(data) {
                 tp1 = Number((entry - slDist * 1.5).toFixed(digits));
                 const h4Dist = entry - h4SwingLow;
                 tp2 = (h4Dist >= slDist * 2.0 && h4Dist <= slDist * 4.5) ? Number(h4SwingLow.toFixed(digits)) : Number((entry - slDist * 2.5).toFixed(digits));
-                sniperReason = '[' + sessionName + '] Chuẩn Pullback SELL tại EMA20 M5!';
+                sniperReason = '[' + sessionName + '] Chuẩn Pullback SELL tại EMA20 M5 (Dưới VWAP)!';
                 score = Math.min(98, score + 5);
             } else {
                 entry = Number(Math.max(bid, m5Ema20).toFixed(digits));
@@ -552,8 +562,9 @@ function analyzeMarket(data) {
                 sl = Number((entry + slDist).toFixed(digits));
                 tp1 = Number((entry - slDist * 1.5).toFixed(digits));
                 const h4Dist = entry - h4SwingLow;
+                const h4Dist = entry - h4SwingLow;
                 tp2 = (h4Dist >= slDist * 2.0 && h4Dist <= slDist * 4.5) ? Number(h4SwingLow.toFixed(digits)) : Number((entry - slDist * 2.5).toFixed(digits));
-                if (all3Bearish) {
+                if (all3Bearish && (!sessionVwap || entry <= sessionVwap)) {
                     sniperSignal = 'SELL_LIMIT';
                     sniperReason = '[' + sessionName + '] 🎯 THUẬN 3 KHUNG GIẢM • Đặt sẵn SELL LIMIT quanh EMA20 M5 (' + entry + ')';
                 } else {
@@ -569,7 +580,7 @@ function analyzeMarket(data) {
 
     const quantData = evaluateQuantConfluence(data, sniperSignal);
 
-        return {
+    return {
         status: 'ACTIVE',
         lastUpdate: vnTimeStr,
         symbol,
@@ -605,6 +616,7 @@ function analyzeMarket(data) {
         score
     };
 }
+
 
 app.post('/api/mt5-data', async (req, res) => {
     try {
