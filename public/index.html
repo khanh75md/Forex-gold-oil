@@ -124,8 +124,8 @@
 
     async function fetchStatus() {
         try {
-            const symParam = currentSymbol ? '&symbol=' + encodeURIComponent(currentSymbol) : '';
-            const res = await fetch('/api/status?t=' + Date.now() + symParam, { cache: 'no-store' });
+            const symParam = currentSymbol ? '?symbol=' + encodeURIComponent(currentSymbol) : '';
+            const res = await fetch('/api/status' + symParam);
 
             const data = await res.json();
             if (!data) return;
@@ -198,8 +198,7 @@
             document.getElementById('tp1Val').innerText = (data.aiSniper && data.aiSniper.tp1) ? data.aiSniper.tp1 : '--';
             document.getElementById('tp2Val').innerText = (data.aiSniper && data.aiSniper.tp2) ? data.aiSniper.tp2 : '--';
 
-            // Hiển thị thẻ 3: Phân tích định lượng Quant Radar V4.1
-            document.getElementById('quantBadge').innerText = (quant.matchedAlgo || 0) + '/' + (quant.totalAlgo || 5) + ' THUẬT TOÁN';
+            document.getElementById('quantBadge').innerText = (quant.matchedAlgo || 0) + '/' + (quant.totalAlgo || 7) + ' THUẬT TOÁN';
             const qList = document.getElementById('quantReasons');
             if (Array.isArray(quant.reasons) && quant.reasons.length > 0) {
                 qList.innerHTML = '';
@@ -214,8 +213,20 @@
         }
     }
 
-    setInterval(fetchStatus, 2000);
+    setInterval(() => {
+        if (!document.hidden) {
+            fetchStatus();
+        }
+    }, 6000);
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            fetchStatus();
+        }
+    });
+
     fetchStatus();
 </script>
 </body>
 </html>
+
