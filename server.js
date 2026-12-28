@@ -9,7 +9,7 @@ const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || '';
 
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 
 const defaultState = {
     status: 'WAITING_DATA',
@@ -22,7 +22,7 @@ const defaultState = {
     spreadPoints: 0,
     radarAstro: { trend: 'NEUTRAL', note: 'Đang chờ kết nối MT5 XM...', h4Trend: 'NEUTRAL', h1Trend: 'NEUTRAL', adx: 0, rsi: 0 },
     aiSniper: { signal: 'WAIT', reason: 'Chưa có dữ liệu nến từ MT5', m5Status: 'NEUTRAL', entry: 0, sl: 0, tp1: 0, tp2: 0, atr: 0 },
-    quant: { confidence: 0, matchedAlgo: 0, totalAlgo: 5, dowTrend: 'SIDEWAY', poc4H: 0, monteCarlo: { bullProb: 50, bearProb: 50 }, whale: { buy_ratio: 0, sell_ratio: 0, pressure: 0 }, reasons: [] },
+    quant: { confidence: 0, matchedAlgo: 0, totalAlgo: 7, dowTrend: 'SIDEWAY', poc4H: 0, monteCarlo: { bullProb: 50, bearProb: 50 }, whale: { buy_ratio: 0, sell_ratio: 0, pressure: 0 }, reasons: [] },
     score: 0
 };
 
@@ -122,10 +122,6 @@ function calculateSupertrend(candles, period = 10, multiplier = 3.0) {
     }
     return { trend, line: trend === 'TĂNG' ? lowerBand : upperBand };
 }
-
-// ============================================================================
-// QUANT ENGINE V4.1: LÝ THUYẾT DOW H1 + MONTE CARLO 4H + POC 4H + WHALE FLOW + VWAP + SWEEP
-// ============================================================================
 function analyzeDowStructure(candlesH1, lookback = 2) {
     if (!Array.isArray(candlesH1) || candlesH1.length < 20) {
         return { trend: 'SIDEWAY', swings: 0, buyZone: null, sellZone: null };
@@ -166,7 +162,7 @@ function analyzeDowStructure(candlesH1, lookback = 2) {
     return { trend: 'SIDEWAY', swings: 1, buyZone: null, sellZone: null };
 }
 
-function runMonteCarloSimulation(candlesM15, simulations = 500, steps = 16) {
+function runMonteCarloSimulation(candlesM15, simulations = 300, steps = 16) {
     if (!Array.isArray(candlesM15) || candlesM15.length < 30) {
         return { bullProb: 50, bearProb: 50 };
     }
@@ -241,24 +237,22 @@ function checkLiquiditySweep(candlesM5, lookback = 20) {
     return { bullishSweep, bearishSweep };
 }
 
-function evaluateQuantConfluence(data, sniperSignal) {
+function evaluateQuantConfluence(data, sniperSignal, precomputedVwap = null) {
     const { bid, digits = 2, poc_4h = 0, whale = {}, h1 = [], m15 = [], m5 = [] } = data;
     const isBuyDir = sniperSignal.includes('BUY');
     const isSellDir = sniperSignal.includes('SELL');
     const dir = isBuyDir ? 'BUY' : (isSellDir ? 'SELL' : 'WAIT');
 
     const dow = analyzeDowStructure(h1, 2);
-    const mc = runMonteCarloSimulation(m15, 500, 16);
-    const vwapVal = calculateSessionVWAP(m5);
+    const mc = runMonteCarloSimulation(m15, 300, 16);
+    const vwapVal = precomputedVwap ?? calculateSessionVWAP(m5);
     const sweep = checkLiquiditySweep(m5, 20);
 
     let matchedAlgo = 0;
     const totalAlgo = 7;
     const reasons = [];
 
-    if (dir === 'BUY' || dir === 'SELL') {
-        matchedAlgo++;
-    }
+    if (dir === 'BUY' || dir === 'SELL') matchedAlgo++;
 
     if (dir === 'BUY' && dow.trend === 'UP') {
         matchedAlgo++;
@@ -288,9 +282,7 @@ function evaluateQuantConfluence(data, sniperSignal) {
     const sellRatio = Number(whale?.sell_ratio || 0).toFixed(2);
     const pressure = Number(whale?.pressure || 0);
     if (whale && (Number(buyRatio) > 0 || Number(sellRatio) > 0 || pressure !== 0)) {
-        if ((dir === 'BUY' && pressure > 20) || (dir === 'SELL' && pressure < -20)) {
-            matchedAlgo++;
-        }
+        if ((dir === 'BUY' && pressure > 20) || (dir === 'SELL' && pressure < -20)) matchedAlgo++;
         const sign = pressure > 0 ? '+' : '';
         reasons.push(`Cá mập 15p: mua ${buyRatio}x, bán ${sellRatio}x (áp lực ${sign}${pressure}%)`);
     }
@@ -305,7 +297,6 @@ function evaluateQuantConfluence(data, sniperSignal) {
         reasons.push(`Monte Carlo 4H: Tăng ${mc.bullProb}% / Giảm ${mc.bearProb}%`);
     }
 
-    // 6. Session VWAP
     if (vwapVal && vwapVal > 0) {
         if (dir === 'BUY' && bid > vwapVal) {
             matchedAlgo++;
@@ -321,7 +312,6 @@ function evaluateQuantConfluence(data, sniperSignal) {
         reasons.push(`Session VWAP: Đang gom dữ liệu phiên`);
     }
 
-    // 7. Liquidity Sweep M5
     if (sweep.bullishSweep) {
         if (dir === 'BUY') matchedAlgo++;
         reasons.push(`Thanh khoản M5: Quét đáy rút chân (Bullish Sweep)`);
@@ -351,40 +341,6 @@ function evaluateQuantConfluence(data, sniperSignal) {
         reasons
     };
 }
-// === BẮT ĐẦU CODE THÊM MỚI (VỊ TRÍ 1) ===
-function calculateSessionVWAP(candles) {
-  if (!candles || candles.length === 0) return null;
-  const latestDay = Math.floor(candles[candles.length - 1].time / 86400);
-  let cumulativePV = 0;
-  let cumulativeVol = 0;
-
-  for (let i = candles.length - 1; i >= 0; i--) {
-    const c = candles[i];
-    if (Math.floor(c.time / 86400) !== latestDay) break;
-    const typicalPrice = (c.high + c.low + c.close) / 3;
-    const vol = c.volume || 1;
-    cumulativePV += typicalPrice * vol;
-    cumulativeVol += vol;
-  }
-  return cumulativeVol > 0 ? cumulativePV / cumulativeVol : null;
-}
-
-function checkLiquiditySweep(candles, lookback = 20) {
-  if (!candles || candles.length < lookback + 3) {
-    return { bullishSweep: false, bearishSweep: false };
-  }
-  const historySlice = candles.slice(-(lookback + 3), -3);
-  const swingHigh = Math.max(...historySlice.map(c => c.high));
-  const swingLow = Math.min(...historySlice.map(c => c.low));
-  const recentCandles = candles.slice(-3);
-
-  const bullishSweep = recentCandles.some(c => c.low < swingLow && c.close > swingLow);
-  const bearishSweep = recentCandles.some(c => c.high > swingHigh && c.close < swingHigh);
-
-  return { bullishSweep, bearishSweep };
-}
-// === KẾT THÚC CODE THÊM MỚI (VỊ TRÍ 1) ===
-
 function analyzeMarket(data) {
     const { symbol, bid, ask, digits, h4, h1, m15, m5 } = data;
     const point = Math.pow(10, -digits);
@@ -401,7 +357,7 @@ function analyzeMarket(data) {
     const now = new Date();
     const vnTimeStr = now.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     const vnHour = Number(now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit' }));
-    const vnDay = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' })).getDay(); // 0 = CN, 6 = T7
+    const vnDay = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' })).getDay();
     const isWeekend = (vnDay === 0) || (vnDay === 6 && vnHour >= 4) || (vnDay === 1 && vnHour < 4);
     const isRollover = isWeekend || (vnHour >= 4 && vnHour < 7);
 
@@ -455,7 +411,6 @@ function analyzeMarket(data) {
     const m5Atr = hasM5 ? calculateATR(m5, 14) : m15Atr * 0.6;
     const c5Closed = hasM5 ? m5[m5.length - 2] : m15[m15.length - 2];
 
-    // === TÍNH SESSION VWAP CHO BỘ LỌC BÓP CÒ ===
     const sessionVwap = hasM5 ? calculateSessionVWAP(m5) : null;
     const passVwapBuy = !sessionVwap || bid >= sessionVwap;
     const passVwapSell = !sessionVwap || bid <= sessionVwap;
@@ -561,7 +516,6 @@ function analyzeMarket(data) {
                 const slDist = m5Atr * 2.0;
                 sl = Number((entry + slDist).toFixed(digits));
                 tp1 = Number((entry - slDist * 1.5).toFixed(digits));
-                
                 const h4Dist = entry - h4SwingLow;
                 tp2 = (h4Dist >= slDist * 2.0 && h4Dist <= slDist * 4.5) ? Number(h4SwingLow.toFixed(digits)) : Number((entry - slDist * 2.5).toFixed(digits));
                 if (all3Bearish && (!sessionVwap || entry <= sessionVwap)) {
@@ -578,7 +532,7 @@ function analyzeMarket(data) {
         sniperReason = '[' + sessionName + '] H1 & M15 chưa đồng thuận xu hướng rõ ràng • Đứng ngoài.';
     }
 
-    const quantData = evaluateQuantConfluence(data, sniperSignal);
+    const quantData = evaluateQuantConfluence(data, sniperSignal, sessionVwap);
 
     return {
         status: 'ACTIVE',
@@ -617,7 +571,6 @@ function analyzeMarket(data) {
     };
 }
 
-
 app.post('/api/mt5-data', async (req, res) => {
     try {
         const clientKey = req.headers['x-api-key'];
@@ -628,7 +581,7 @@ app.post('/api/mt5-data', async (req, res) => {
         const stateKey = 'forex_state_' + (analyzed.symbol || 'GOLD.i#');
         const redisUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
         const redisToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-        const webhookUrl = process.env.DISCORD_WEBHOOK_URL || (typeof DISCORD_WEBHOOK_URL !== 'undefined' ? DISCORD_WEBHOOK_URL : '');
+        const webhookUrl = process.env.DISCORD_WEBHOOK_URL || DISCORD_WEBHOOK_URL;
 
         let discordStatus = 'NO_REDIS';
         if (redisUrl && redisToken) {
@@ -673,15 +626,13 @@ app.post('/api/mt5-data', async (req, res) => {
                 discordStatus = !isActionableSignal ? `WAITING_${sig}` : `ANTI_DUPLICATE_ZONE`;
             }
 
-            await fetch(redisUrl, {
+            await fetch(`${redisUrl}/pipeline`, {
                 method: 'POST',
                 headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                body: JSON.stringify(['SET', stateKey, JSON.stringify(analyzed)])
-            });
-            await fetch(redisUrl, {
-                method: 'POST',
-                headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                body: JSON.stringify(['SADD', 'forex_active_symbols', analyzed.symbol || 'GOLD.i#'])
+                body: JSON.stringify([
+                    ['SET', stateKey, JSON.stringify(analyzed)],
+                    ['SADD', 'forex_active_symbols', analyzed.symbol || 'GOLD.i#']
+                ])
             });
 
             if (shouldSendDiscord) {
@@ -706,7 +657,7 @@ app.post('/api/mt5-data', async (req, res) => {
                             fields: [
                                 { name: '📍 ENTRY', value: '**' + (analyzed.aiSniper?.entry ?? 'N/A') + '**', inline: true },
                                 { name: '🛑 STOP LOSS', value: '**' + (analyzed.aiSniper?.sl ?? 'N/A') + '**', inline: true },
-                                { name: '📊 SCORE / QUANT', value: '**' + (analyzed.score ?? 0) + '%** (' + (analyzed.quant?.matchedAlgo ?? 0) + '/5)', inline: true },
+                                { name: '📊 SCORE / QUANT', value: '**' + (analyzed.score ?? 0) + '%** (' + (analyzed.quant?.matchedAlgo ?? 0) + '/7)', inline: true },
                                 { name: '🎯 TP 1 (1.5R)', value: '**' + (analyzed.aiSniper?.tp1 ?? 'N/A') + '**', inline: true },
                                 { name: '🎯 TP 2 (2.5R)', value: '**' + (analyzed.aiSniper?.tp2 ?? 'N/A') + '**', inline: true },
                                 { name: '⚡ SPREAD / ATR', value: (analyzed.spreadPoints ?? 0) + ' pts / ' + (analyzed.aiSniper?.atr ?? 0), inline: true }
@@ -726,7 +677,7 @@ app.post('/api/mt5-data', async (req, res) => {
         }
         res.json({ success: true, symbol: analyzed.symbol, signal: analyzed.aiSniper?.signal, quantMatched: analyzed.quant?.matchedAlgo, discordStatus });
     } catch (err) {
-        res.status(200).json({ error: err.message, line: err.stack });
+        res.status(200).json({ error: err.message });
     }
 });
 
@@ -748,6 +699,7 @@ app.get('/api/test-discord', async (req, res) => {
 });
 
 app.get('/api/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'public, s-maxage=3, stale-while-revalidate=5');
     try {
         const reqSym = req.query.symbol;
         const redisUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
@@ -764,19 +716,35 @@ app.get('/api/status', async (req, res) => {
             symbols.sort((a, b) => (rank(a) - rank(b)) || a.localeCompare(b));
 
             if (symbols.length > 0) {
+                const activeSymbol = (reqSym && symbols.includes(reqSym)) ? reqSym : symbols[0];
+                const keys = symbols.map(sym => 'forex_state_' + sym);
+                const mgetRes = await fetch(redisUrl, {
+                    method: 'POST',
+                    headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
+                    body: JSON.stringify(['MGET', ...keys])
+                });
+                const mgetJson = await mgetRes.json();
+                const results = Array.isArray(mgetJson?.result) ? mgetJson.result : [];
+
+                let activeData = null;
                 const allStates = {};
-                for (const sym of symbols) {
-                    const r = await fetch(redisUrl, {
-                        method: 'POST',
-                        headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                        headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                        body: JSON.stringify(['GET', 'forex_state_' + sym])
-                    });
-                    const json = await r.json();
-                    if (json && json.result) try { allStates[sym] = JSON.parse(json.result); } catch (e) {}
-                }
-                const activeSymbol = (reqSym && allStates[reqSym]) ? reqSym : symbols[0];
-                return res.json({ ...(allStates[activeSymbol] || defaultState), symbols, activeSymbol, allStates });
+                symbols.forEach((sym, idx) => {
+                    if (!results[idx]) return;
+                    try {
+                        const parsed = JSON.parse(results[idx]);
+                        if (sym === activeSymbol) activeData = parsed;
+                        allStates[sym] = {
+                            symbol: parsed.symbol,
+                            assetIcon: parsed.assetIcon,
+                            bid: parsed.bid,
+                            ask: parsed.ask,
+                            digits: parsed.digits,
+                            aiSniper: { signal: parsed.aiSniper?.signal || 'WAIT' }
+                        };
+                    } catch (e) {}
+                });
+
+                return res.json({ ...(activeData || defaultState), symbols, activeSymbol, allStates });
             }
         }
     } catch (e) {}
