@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Đang kết nối Radar-Forex-XM...</title></head>
+<body style="background:#0f172a;color:#fff;font-family:sans-serif;text-align:center;padding-top:40vh">
+  <h3>⚡ Đang kết nối máy chủ Radar-Forex-XM...</h3>
+  <script>
+    fetch("https://upstash.io", {
+      method: "POST",
+      headers: { "Authorization": "Bearer DAN_TOKEN_REDIS_CUA_BAN_VAO_DAY", "Content-Type": "application/json" },
+      body: JSON.stringify(["GET", "active_tunnel_url"])
+    })
+    .then(r => r.json())
+    .then(d => { if (d.result) window.location.replace(d.result); else document.body.innerHTML = "<h3>⚠️ Máy tính chưa bật Tunnel</h3>"; });
+  </script>
+</body>
+</html>
