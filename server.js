@@ -423,7 +423,14 @@ function analyzeMarket(data) {
     const all3Bearish = (h1Trend === 'GIẢM' && m15Trend === 'GIẢM' && m5Status === 'GIẢM');
 
     let radarTrend = 'NO_TRADE';
-    let radarNote = '[' + sessionName + '] ADX chưa đạt ngưỡng sóng (' + h1Adx.toFixed(1) + '/' + minAdxAligned + ').';
+let radarNote = '';
+
+if (h1Adx < minAdxAligned) {
+    radarNote = '[' + sessionName + '] ADX H1 chưa đạt ngưỡng sóng (' + h1Adx.toFixed(1) + '/' + minAdxAligned + ').';
+} else {
+    radarNote = '[' + sessionName + '] Lệch pha sóng: H1 (' + h1Trend + ') ngược M15 (' + m15Trend + ') • Đứng ngoài.';
+}
+
 
     if (all3Bullish && h1Adx >= minAdxAligned && m15Adx >= minAdxAligned) {
         radarTrend = 'BUY_ONLY';
