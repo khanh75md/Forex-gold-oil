@@ -3,6 +3,8 @@ const cors = require('cors');
 const path = require('path');
 
 const app = express();
+const lastDiscordSent = {};
+
 const PORT = process.env.PORT || 3000;
 const API_SECRET_KEY = process.env.API_SECRET_KEY || 'XM_GOLD_SNIPER_2026';
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || '';
@@ -609,8 +611,8 @@ app.post('/api/mt5-data', async (req, res) => {
                 }
             } catch (e) {}
 
-            const nowMs = Date.now();
-            const COOLDOWN_MS = 15 * 60 * 1000;
+             const nowMs = Date.now();
+            const COOLDOWN_MS = 45 * 60 * 1000; // Siết lên 45 phút
             const currentCandleSlot = Math.floor(nowMs / COOLDOWN_MS);
             const sig = analyzed.aiSniper ? analyzed.aiSniper.signal : 'WAIT';
             const currentEntry = Number(analyzed.aiSniper?.entry) || 0;
@@ -618,11 +620,18 @@ app.post('/api/mt5-data', async (req, res) => {
 
             const isActionableSignal = (sig === 'BUY' || sig === 'SELL' || sig === 'BUY_LIMIT' || sig === 'SELL_LIMIT');
             const isOppositeSignal = (sig.includes('BUY') && prevSignal.includes('SELL')) || (sig.includes('SELL') && prevSignal.includes('BUY'));
-            const isTriggeredFromLimit = (sig === 'BUY' && prevSignal === 'BUY_LIMIT') || (sig === 'SELL' && prevSignal === 'SELL_LIMIT');
-            const priceMovedEnough = Math.abs(currentEntry - prevEntry) >= (currentAtr * 0.8);
-            const passed3Candles = (currentCandleSlot - lastCandleSlot) >= 3;
+            
+            // Giá bắt buộc phải chạy xa khỏi điểm Entry cũ ít nhất 1.5 lần ATR M5 mới tính là nhịp mới
+            const priceMovedEnough = Math.abs(currentEntry - prevEntry) >= (currentAtr * 1.5);
+            const timePassedEnough = (nowMs - lastDiscordTime) >= COOLDOWN_MS;
 
-            const shouldSendDiscord = isActionableSignal && (lastDiscordTime === 0 || isOppositeSignal || isTriggeredFromLimit || (currentCandleSlot > lastCandleSlot && priceMovedEnough) || passed3Candles);
+            // Chỉ gửi khi: Lần đầu báo | Đảo chiều hẳn | Đã qua 45 phút VÀ giá đã chạy xa khỏi vùng cũ >= 1.5 ATR
+            const shouldSendDiscord = isActionableSignal && (
+                lastDiscordTime === 0 || 
+                isOppositeSignal || 
+                (timePassedEnough && priceMovedEnough)
+            );
+
 
             if (shouldSendDiscord) {
                 analyzed.lastDiscordTime = nowMs;
