@@ -3,24 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Forex-xm</title>
+    <title>Gold Sniper Quant V4.2</title>
     <style>
         :root { --bg:#080c14; --card:#121929; --border:#475569; --text:#f1f5f9; --muted:#94a3b8; --green:#10b981; --red:#ef4444; --yellow:#f59e0b; --blue:#3b82f6; }
         * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
         body { background:var(--bg); color:var(--text); margin:0; padding:6px; }
         .container { max-width:960px; margin:0 auto; }
-        .header { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid var(--border); padding-bottom:6px; margin-bottom:6px; }
+        .header { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid var(--border); padding-bottom:6px; margin-bottom:6px; gap:6px; }
         .title { font-size:15px; font-weight:800; color:#fff; }
         .title span { color:var(--yellow); }
-        .live-badge { background:#1e293b; padding:3px 9px; border-radius:20px; font-size:11.5px; border:1.5px solid var(--border); color:var(--green); font-weight:600; }
-        .symbol-bar { display:flex; gap:5px; overflow-x:auto; padding-bottom:6px; margin-bottom:2px; scrollbar-width:none; }
-        .symbol-bar::-webkit-scrollbar { display:none; }
-        .sym-btn { flex:0 0 auto; background:var(--card); color:var(--muted); border:1.5px solid var(--border); border-radius:8px; padding:5px 10px; font-size:12px; font-weight:800; cursor:pointer; display:flex; align-items:center; gap:5px; }
-        .sym-btn.active { background:#1e293b; color:#fff; border-color:var(--yellow); box-shadow:0 0 8px rgba(245,158,11,0.25); }
-        .sig-dot { width:7px; height:7px; border-radius:50%; background:#475569; }
-        .sig-dot.buy { background:var(--green); box-shadow:0 0 5px var(--green); }
-        .sig-dot.sell { background:var(--red); box-shadow:0 0 5px var(--red); }
-        .sig-dot.limit { background:var(--yellow); box-shadow:0 0 5px var(--yellow); }
+        .header-right { display:flex; align-items:center; gap:6px; }
+        .live-badge { background:#1e293b; padding:4px 9px; border-radius:20px; font-size:11.5px; border:1.5px solid var(--border); color:var(--green); font-weight:600; }
+        .scan-btn { background:linear-gradient(135deg,#f59e0b,#d97706); color:#080c14; border:none; border-radius:20px; padding:4px 11px; font-size:11.5px; font-weight:800; cursor:pointer; display:flex; align-items:center; gap:4px; }
+        .scan-btn:disabled { opacity:0.6; cursor:not-allowed; }
         .grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
         @media (max-width:768px) { .grid { grid-template-columns:1fr; } }
         .card { background:var(--card); border:2px solid var(--border); border-radius:10px; padding:8px; box-shadow:0 3px 10px rgba(0,0,0,0.5); }
@@ -53,18 +48,18 @@
 <body>
 <div class="container">
     <div class="header">
-        <div class="title">⚡ FOREX-XM <span>V4.1</span></div>
-        <div class="live-badge" id="updateTime">Đang kết nối MT5...</div>
-    </div>
-    <div class="symbol-bar" id="symbolBar">
-        <button class="sym-btn active">Đang chờ MT5 XM...</button>
+        <div class="title">🥇 GOLD SNIPER <span>QUANT V4.2</span></div>
+        <div class="header-right">
+            <div class="live-badge" id="updateTime">Đang tải dữ liệu...</div>
+            <button class="scan-btn" id="refreshBtn" onclick="fetchStatus(true)">🔄 Quét ngay</button>
+        </div>
     </div>
     <div class="card" style="margin-bottom:6px;">
         <div class="price-grid">
-            <div class="price-item"><div class="price-label" id="assetTypeLabel">SÀN XM</div><div class="price-val" id="symbolName" style="color:var(--yellow);">--</div></div>
+            <div class="price-item"><div class="price-label" id="assetTypeLabel">CHUYÊN SÂU VÀNG</div><div class="price-val" id="symbolName" style="color:var(--yellow);">XAUUSD</div></div>
             <div class="price-item"><div class="price-label">BID (BÁN)</div><div class="price-val" id="bidPrice">--</div></div>
             <div class="price-item"><div class="price-label">ASK (MUA)</div><div class="price-val" id="askPrice">--</div></div>
-            <div class="price-item"><div class="price-label">SPREAD</div><div class="price-val" id="spreadVal">--</div></div>
+            <div class="price-item"><div class="price-label">SPREAD CHUẨN</div><div class="price-val" id="spreadVal">--</div></div>
         </div>
         <div style="display:flex; justify-content:space-between; font-size:11.5px;"><span style="color:var(--muted);">Độ tin cậy hợp nhất (Signal / Quant)</span><strong id="scoreText">0%</strong></div>
         <div class="score-bar"><div class="score-fill" id="scoreFill" style="width:0%;"></div></div>
@@ -72,8 +67,8 @@
     <div class="grid">
         <div class="card">
             <div class="card-header"><span>1. RadarAstro (Định hướng)</span><span>H4 / H1</span></div>
-            <div id="radarBanner" class="status-banner bg-lock">ĐANG CHỜ DỮ LIỆU</div>
-            <p id="radarNote" class="note-text">Vui lòng bật EA trên MT5 XM.</p>
+            <div id="radarBanner" class="status-banner bg-lock">ĐANG ĐỒNG BỘ</div>
+            <p id="radarNote" class="note-text">Đang tải cấu trúc sóng đa khung thời gian...</p>
             <div class="row"><span>Xu hướng H4:</span><strong id="h4Trend">--</strong></div>
             <div class="row"><span>Xu hướng H1:</span><strong id="h1Trend">--</strong></div>
             <div class="row"><span>Xu hướng M15:</span><strong id="m15Trend">--</strong></div>
@@ -81,9 +76,9 @@
             <div class="row"><span>Động lượng RSI(14) H1:</span><strong id="h1Rsi">--</strong></div>
         </div>
         <div class="card">
-            <div class="card-header"><span>2. AI Sniper V4.1 (Bóp cò)</span><span>M15 / M5 SNIPER</span></div>
+            <div class="card-header"><span>2. AI Sniper V4.2 (Bóp cò)</span><span>M15 / M5 SNIPER</span></div>
             <div id="sniperBanner" class="status-banner bg-lock">CHỜ TÍN HIỆU</div>
-            <p id="sniperReason" class="note-text">Đang quét điểm vào lệnh...</p>
+            <p id="sniperReason" class="note-text">Đang quét điểm vào lệnh tối ưu...</p>
             <div class="row"><span>Cấu trúc sóng M5:</span><strong id="m5Status">--</strong></div>
             <div class="row"><span>Biên độ thực tế ATR(14) M5:</span><strong id="m15Atr">--</strong></div>
             <div class="trade-levels">
@@ -95,7 +90,7 @@
         </div>
     </div>
     <div class="card" style="margin-top:6px;">
-        <div class="card-header"><span>3. Phân Tích Định Lượng (Quant Radar)</span><span id="quantBadge" style="color:var(--yellow);">0/5 THUẬT TOÁN</span></div>
+        <div class="card-header"><span>3. Phân Tích Định Lượng (Quant Radar)</span><span id="quantBadge" style="color:var(--yellow);">0/7 THUẬT TOÁN</span></div>
         <div class="quant-box">
             <ul class="quant-list" id="quantReasons">
                 <li>Đang chờ dữ liệu phân tích định lượng từ server...</li>
@@ -104,14 +99,6 @@
     </div>
 </div>
 <script>
-    let currentSymbol = localStorage.getItem('radar_v4_symbol') || '';
-
-    function selectSymbol(sym) {
-        currentSymbol = sym;
-        localStorage.setItem('radar_v4_symbol', sym);
-        fetchStatus();
-    }
-
     function copyText(btn, id) {
         const val = document.getElementById(id).innerText;
         if (val && val !== '--' && val !== '0') {
@@ -122,44 +109,26 @@
         }
     }
 
-    async function fetchStatus() {
+    async function fetchStatus(forceRefresh = false) {
+        const btn = document.getElementById('refreshBtn');
+        if (forceRefresh && btn) {
+            btn.disabled = true;
+            btn.innerText = '⏳ Đang quét...';
+        }
         try {
-            const symParam = currentSymbol ? '?symbol=' + encodeURIComponent(currentSymbol) : '';
-            const res = await fetch('/api/status' + symParam);
-
+            const url = forceRefresh ? '/api/status?refresh=1' : '/api/status';
+            const res = await fetch(url);
             const data = await res.json();
             if (!data) return;
 
-            const bar = document.getElementById('symbolBar');
-            if (Array.isArray(data.symbols) && data.symbols.length > 0) {
-                if (!currentSymbol || data.symbols.indexOf(currentSymbol) === -1) {
-                    currentSymbol = data.activeSymbol;
-                }
-                bar.innerHTML = '';
-                for (let i = 0; i < data.symbols.length; i++) {
-                    const sym = data.symbols[i];
-                    const st = data.allStates ? data.allStates[sym] : null;
-                    const sig = st && st.aiSniper ? st.aiSniper.signal : '';
-                    let dotCls = '';
-                    if (sig === 'BUY') dotCls = 'buy';
-                    else if (sig === 'SELL') dotCls = 'sell';
-                    else if (sig === 'BUY_LIMIT' || sig === 'SELL_LIMIT') dotCls = 'limit';
-
-                    const icon = st && st.assetIcon ? st.assetIcon : '💱';
-                    const activeCls = sym === currentSymbol ? 'active' : '';
-                    const btnEl = document.createElement('button');
-                    btnEl.className = 'sym-btn ' + activeCls;
-                    btnEl.onclick = function() { selectSymbol(sym); };
-
-                    const dotEl = document.createElement('span');
-                    dotEl.className = 'sig-dot ' + dotCls;
-                    btnEl.appendChild(dotEl);
-                    btnEl.appendChild(document.createTextNode(icon + ' ' + sym));
-                    bar.appendChild(btnEl);
-                }
+            if (data.status === 'WAITING_DATA') {
+                document.getElementById('updateTime').innerText = '● Nghỉ cuối tuần';
+                document.getElementById('radarBanner').innerText = 'THỊ TRƯỜNG ĐÓNG CỬA';
+                document.getElementById('radarNote').innerText = data.message || 'Thị trường Vàng nghỉ cuối tuần (05:00 T7 - 05:00 T2 VN).';
+                document.getElementById('sniperBanner').innerText = 'TẠM NGƯNG QUÉT';
+                document.getElementById('sniperReason').innerText = 'Tự động mở lại lúc 05:00 sáng Thứ 2 (giờ VN) để tiết kiệm băng thông.';
+                return;
             }
-
-            if (data.status === 'WAITING_DATA') return;
 
             const digits = data.digits || 2;
             const quant = data.quant || {};
@@ -167,8 +136,8 @@
             const displayScore = qConf > 0 ? qConf : (data.score || 0);
 
             document.getElementById('updateTime').innerText = '● Live: ' + (data.lastUpdate || '');
-            document.getElementById('assetTypeLabel').innerText = 'SÀN XM • ' + (data.assetLabel || 'LIVE');
-            document.getElementById('symbolName').innerText = data.symbol || '--';
+            document.getElementById('assetTypeLabel').innerText = 'GOLD LIVE • ' + (data.assetLabel || 'VÀNG');
+            document.getElementById('symbolName').innerText = data.symbol || 'XAUUSD';
             document.getElementById('bidPrice').innerText = Number(data.bid).toFixed(digits);
             document.getElementById('askPrice').innerText = Number(data.ask).toFixed(digits);
             document.getElementById('spreadVal').innerText = (data.spreadPoints || 0) + ' pts';
@@ -210,23 +179,23 @@
             }
         } catch (e) {
             console.error(e);
+        } finally {
+            if (forceRefresh && btn) {
+                btn.disabled = false;
+                btn.innerText = '🔄 Quét ngay';
+            }
         }
     }
 
     setInterval(() => {
-        if (!document.hidden) {
-            fetchStatus();
-        }
-    }, 6000);
+        if (!document.hidden) fetchStatus(false);
+    }, 30000);
 
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            fetchStatus();
-        }
+        if (!document.hidden) fetchStatus(false);
     });
 
-    fetchStatus();
+    fetchStatus(false);
 </script>
 </body>
 </html>
-
