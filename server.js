@@ -587,7 +587,8 @@ app.post('/api/mt5-data', async (req, res) => {
         if (!req.body || !req.body.m15 || !req.body.h1 || !req.body.h4) return res.status(400).json({ error: 'Thiếu dữ liệu nến từ MT5' });
 
         const analyzed = analyzeMarket(req.body);
-        const stateKey = 'forex_state_' + (analyzed.symbol || 'GOLD.i#');
+        const sym = analyzed.symbol || 'GOLD.i#';
+        const stateKey = 'forex_state_' + sym;
         const redisUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
         const redisToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
         const webhookUrl = process.env.DISCORD_WEBHOOK_URL || DISCORD_WEBHOOK_URL;
@@ -611,8 +612,8 @@ app.post('/api/mt5-data', async (req, res) => {
                 }
             } catch (e) {}
 
-             const nowMs = Date.now();
-            const COOLDOWN_MS = 45 * 60 * 1000; // Siết lên 45 phút
+            const nowMs = Date.now();
+            const COOLDOWN_MS = 45 * 60 * 1000;
             const currentCandleSlot = Math.floor(nowMs / COOLDOWN_MS);
             const sig = analyzed.aiSniper ? analyzed.aiSniper.signal : 'WAIT';
             const currentEntry = Number(analyzed.aiSniper?.entry) || 0;
@@ -620,18 +621,15 @@ app.post('/api/mt5-data', async (req, res) => {
 
             const isActionableSignal = (sig === 'BUY' || sig === 'SELL' || sig === 'BUY_LIMIT' || sig === 'SELL_LIMIT');
             const isOppositeSignal = (sig.includes('BUY') && prevSignal.includes('SELL')) || (sig.includes('SELL') && prevSignal.includes('BUY'));
-            
-            // Giá bắt buộc phải chạy xa khỏi điểm Entry cũ ít nhất 1.5 lần ATR M5 mới tính là nhịp mới
+
             const priceMovedEnough = Math.abs(currentEntry - prevEntry) >= (currentAtr * 1.5);
             const timePassedEnough = (nowMs - lastDiscordTime) >= COOLDOWN_MS;
 
-            // Chỉ gửi khi: Lần đầu báo | Đảo chiều hẳn | Đã qua 45 phút VÀ giá đã chạy xa khỏi vùng cũ >= 1.5 ATR
             const shouldSendDiscord = isActionableSignal && (
-                lastDiscordTime === 0 || 
-                isOppositeSignal || 
+                lastDiscordTime === 0 ||
+                isOppositeSignal ||
                 (timePassedEnough && priceMovedEnough)
             );
-
 
             if (shouldSendDiscord) {
                 analyzed.lastDiscordTime = nowMs;
@@ -642,12 +640,22 @@ app.post('/api/mt5-data', async (req, res) => {
                 discordStatus = !isActionableSignal ? `WAITING_${sig}` : `ANTI_DUPLICATE_ZONE`;
             }
 
+            const miniSummary = JSON.stringify({
+                symbol: sym,
+                assetIcon: analyzed.assetIcon,
+                bid: analyzed.bid,
+                ask: analyzed.ask,
+                digits: analyzed.digits,
+                aiSniper: { signal: sig }
+            });
+
             await fetch(`${redisUrl}/pipeline`, {
                 method: 'POST',
                 headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
                 body: JSON.stringify([
-                    ['SET', stateKey, JSON.stringify(analyzed)],
-                    ['SADD', 'forex_active_symbols', analyzed.symbol || 'GOLD.i#']
+                    ['SET', stateKey, JSON.stringify(analyzed), 'EX', 86400],
+                    ['HSET', 'forex_summary', sym, miniSummary],
+                    ['SADD', 'forex_active_symbols', sym]
                 ])
             });
 
@@ -667,7 +675,7 @@ app.post('/api/mt5-data', async (req, res) => {
                     const discordPayload = {
                         username: 'Forex-xm',
                         embeds: [{
-                            title: (analyzed.assetIcon || '') + ' ' + titlePrefix + (analyzed.symbol || 'GOLD.i#') + ')',
+                            title: (analyzed.assetIcon || '') + ' ' + titlePrefix + sym + ')',
                             description: String(analyzed.aiSniper?.reason || 'Tín hiệu xác nhận') + '\n\n**🧠 PHÂN TÍCH QUANT RADAR (Độ tin cậy: ' + (analyzed.quant?.confidence ?? 0) + '%)**\n' + quantReasonsText,
                             color: embedColor,
                             fields: [
@@ -691,7 +699,7 @@ app.post('/api/mt5-data', async (req, res) => {
                 }
             }
         }
-        res.json({ success: true, symbol: analyzed.symbol, signal: analyzed.aiSniper?.signal, quantMatched: analyzed.quant?.matchedAlgo, discordStatus });
+        res.json({ success: true, symbol: sym, signal: analyzed.aiSniper?.signal, quantMatched: analyzed.quant?.matchedAlgo, discordStatus });
     } catch (err) {
         res.status(200).json({ error: err.message });
     }
@@ -715,50 +723,47 @@ app.get('/api/test-discord', async (req, res) => {
 });
 
 app.get('/api/status', async (req, res) => {
-    res.setHeader('Cache-Control', 'public, s-maxage=3, stale-while-revalidate=5');
+    res.setHeader('Cache-Control', 'public, s-maxage=10, stale-while-revalidate=15');
     try {
         const reqSym = req.query.symbol;
         const redisUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
         const redisToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+
         if (redisUrl && redisToken) {
-            const lRes = await fetch(redisUrl, {
+            const sumRes = await fetch(redisUrl, {
                 method: 'POST',
                 headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                body: JSON.stringify(['SMEMBERS', 'forex_active_symbols'])
+                body: JSON.stringify(['HGETALL', 'forex_summary'])
             });
-            const lJson = await lRes.json();
-            const symbols = Array.isArray(lJson?.result) ? lJson.result : [];
+            const sumJson = await sumRes.json();
+            const rawArr = Array.isArray(sumJson?.result) ? sumJson.result : [];
+
+            const allStates = {};
+            const symbols = [];
+            for (let i = 0; i < rawArr.length; i += 2) {
+                const symKey = rawArr[i];
+                try {
+                    allStates[symKey] = JSON.parse(rawArr[i + 1]);
+                    symbols.push(symKey);
+                } catch (e) {}
+            }
+
             const rank = (s) => s.toUpperCase().includes('GOLD') ? 0 : (s.toUpperCase().includes('OIL') ? 1 : 2);
             symbols.sort((a, b) => (rank(a) - rank(b)) || a.localeCompare(b));
 
             if (symbols.length > 0) {
                 const activeSymbol = (reqSym && symbols.includes(reqSym)) ? reqSym : symbols[0];
-                const keys = symbols.map(sym => 'forex_state_' + sym);
-                const mgetRes = await fetch(redisUrl, {
+
+                const activeRes = await fetch(redisUrl, {
                     method: 'POST',
                     headers: { Authorization: 'Bearer ' + redisToken, 'Content-Type': 'application/json' },
-                    body: JSON.stringify(['MGET', ...keys])
+                    body: JSON.stringify(['GET', 'forex_state_' + activeSymbol])
                 });
-                const mgetJson = await mgetRes.json();
-                const results = Array.isArray(mgetJson?.result) ? mgetJson.result : [];
-
+                const activeJson = await activeRes.json();
                 let activeData = null;
-                const allStates = {};
-                symbols.forEach((sym, idx) => {
-                    if (!results[idx]) return;
-                    try {
-                        const parsed = JSON.parse(results[idx]);
-                        if (sym === activeSymbol) activeData = parsed;
-                        allStates[sym] = {
-                            symbol: parsed.symbol,
-                            assetIcon: parsed.assetIcon,
-                            bid: parsed.bid,
-                            ask: parsed.ask,
-                            digits: parsed.digits,
-                            aiSniper: { signal: parsed.aiSniper?.signal || 'WAIT' }
-                        };
-                    } catch (e) {}
-                });
+                if (activeJson && activeJson.result) {
+                    try { activeData = JSON.parse(activeJson.result); } catch (e) {}
+                }
 
                 return res.json({ ...(activeData || defaultState), symbols, activeSymbol, allStates });
             }
